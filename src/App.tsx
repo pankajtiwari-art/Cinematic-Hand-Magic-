@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ControlDock } from './components/ControlDock';
 import { EntryOverlay } from './components/EntryOverlay';
 import { GestureGuideModal } from './components/GestureGuideModal';
-import { InputSource, MagicEngine, SceneTelemetry } from './engine/magicScene';
+import { BackdropLevel, InputSource, MagicEngine, SceneTelemetry } from './engine/magicScene';
 import { MODE_CONFIGS, MODE_ORDER, PowerMode, QualityPreset } from './engine/modes';
 import { CanvasMediaRecorder } from './engine/recorder';
 
 const QUALITY_CYCLE: QualityPreset[] = ['auto', 'low', 'high', 'ultra'];
+const BACKDROP_CYCLE: BackdropLevel[] = ['balanced', 'dark', 'clear'];
 
 const INITIAL_TELEMETRY: SceneTelemetry = {
   fps: 60,
@@ -35,6 +36,10 @@ export function App() {
   const [quality, setQuality] = useState<QualityPreset>(() => {
     const saved = window.localStorage.getItem('chm_quality') as QualityPreset | null;
     return saved && QUALITY_CYCLE.includes(saved) ? saved : 'auto';
+  });
+  const [backdropLevel, setBackdropLevel] = useState<BackdropLevel>(() => {
+    const saved = window.localStorage.getItem('chm_backdrop') as BackdropLevel | null;
+    return saved && BACKDROP_CYCLE.includes(saved) ? saved : 'balanced';
   });
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -67,6 +72,7 @@ export function App() {
     });
 
     engine.setQuality(quality);
+    engine.setBackdropLevel(backdropLevel);
     engine.start();
     engineRef.current = engine;
 
@@ -124,6 +130,15 @@ export function App() {
     engineRef.current?.setQuality(next);
     showToast(`Quality: ${next.toUpperCase()}`);
   }, [quality, showToast]);
+
+  const handleCycleBackdrop = useCallback(() => {
+    const idx = BACKDROP_CYCLE.indexOf(backdropLevel);
+    const next = BACKDROP_CYCLE[(idx + 1) % BACKDROP_CYCLE.length];
+    setBackdropLevel(next);
+    window.localStorage.setItem('chm_backdrop', next);
+    engineRef.current?.setBackdropLevel(next);
+    showToast(`Camera lighting: ${next.charAt(0).toUpperCase() + next.slice(1)}`);
+  }, [backdropLevel, showToast]);
 
   const handleClearTrails = useCallback(() => {
     engineRef.current?.clearTrails();
@@ -355,6 +370,7 @@ export function App() {
           audioEnabled={audioEnabled}
           quality={quality}
           effectiveQuality={telemetry.effectiveQuality}
+          backdropLevel={backdropLevel}
           isRecording={telemetry.isRecording}
           recordingSec={telemetry.recordingSec}
           collapsed={dockCollapsed}
@@ -362,6 +378,7 @@ export function App() {
           onToggleSource={handleToggleSource}
           onToggleAudio={handleToggleAudio}
           onCycleQuality={handleCycleQuality}
+          onCycleBackdrop={handleCycleBackdrop}
           onClearTrails={handleClearTrails}
           onTriggerShockwave={handleTriggerShockwave}
           onSnapshot={handleSnapshot}

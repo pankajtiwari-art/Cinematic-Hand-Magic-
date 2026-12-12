@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
@@ -31,6 +32,7 @@ import { MagicParticleSystem } from './particleSystem';
 import { CanvasMediaRecorder } from './recorder';
 
 export type InputSource = 'camera' | 'demo';
+export type BackdropLevel = 'dark' | 'balanced' | 'clear';
 
 export interface SceneTelemetry {
   fps: number;
@@ -62,6 +64,7 @@ const BACKDROP_VERT = /* glsl */ `
 const BACKDROP_FRAG = /* glsl */ `
   uniform sampler2D uVideoTex;
   uniform float uHasVideo;
+  uniform float uVideoGain;
   uniform vec2 uUvScale;
   uniform vec2 uUvOffset;
   uniform float uTime;
@@ -82,39 +85,42 @@ const BACKDROP_FRAG = /* glsl */ `
       // Exact object-fit: cover + horizontal selfie mirror (zero stretch!)
       vec2 mirrored = vec2(1.0 - vUv.x, vUv.y);
       vec2 sampleUv = mirrored * uUvScale + uUvOffset;
-      vec3 videoCol = texture2D(uVideoTex, sampleUv).rgb;
-      // Subtle cinematic dark grade so luminous VFX pop crisply
-      col = videoCol * vec3(0.56, 0.55, 0.60);
+      vec3 raw = texture2D(uVideoTex, sampleUv).rgb;
+      // Exact sRGB -> linear conversion so OutputPass ACES tone mapping + sRGB encoding renders
+      // crisp, natural hands while staying strictly below the 0.80 bloom threshold (zero washout!)
+      vec3 linearCam = pow(max(raw, vec3(0.0)), vec3(2.2));
+      col = min(linearCam * uVideoGain, vec3(0.72));
     } else {
       // Deep obsidian atmospheric studio stage for Interactive Demo Mode
       vec2 centered = vUv - 0.5;
       float radial = length(centered * vec2(1.35, 1.0));
-      vec3 baseDark = vec3(0.025, 0.032, 0.055);
-      vec3 horizonTint = uAccent * 0.08;
+      vec3 baseDark = vec3(0.022, 0.028, 0.048);
+      vec3 horizonTint = uAccent * 0.07;
       float mist = sin(vUv.x * 5.0 + uTime * 0.35) * cos(vUv.y * 4.0 - uTime * 0.25) * 0.5 + 0.5;
-      col = mix(baseDark + horizonTint * (0.45 + mist * 0.35), vec3(0.012, 0.015, 0.026), smoothstep(0.0, 0.85, radial));
+      col = mix(baseDark + horizonTint * (0.45 + mist * 0.35), vec3(0.010, 0.013, 0.022), smoothstep(0.0, 0.85, radial));
       // Subtle architectural floor horizon grid lines for spatial depth
       float gridX = smoothstep(0.985, 1.0, abs(sin(vUv.x * 38.0)));
       float gridY = smoothstep(0.985, 1.0, abs(sin(vUv.y * 22.0)));
-      float gridMask = smoothstep(0.55, 0.0, vUv.y) * 0.06;
+      float gridMask = smoothstep(0.55, 0.0, vUv.y) * 0.055;
       col += (gridX + gridY) * gridMask * mix(vec3(0.4, 0.5, 0.7), uAccent, 0.5);
     }
 
-    // Dynamic ambient aura illumination from both active hands
+    // Gentle ambient aura illumination around active hands (low enough to keep fingers sharp)
+    float auraStrength = uHasVideo > 0.5 ? 0.14 : 0.34;
     float d0 = length((vUv - uHand0Uv) * vec2(1.4, 1.0));
-    float glow0 = exp(-d0 * d0 * 6.5) * uHand0Int * 0.42;
+    float glow0 = exp(-d0 * d0 * 7.5) * uHand0Int * auraStrength;
     col += uHand0Col * glow0;
 
     float d1 = length((vUv - uHand1Uv) * vec2(1.4, 1.0));
-    float glow1 = exp(-d1 * d1 * 6.5) * uHand1Int * 0.42;
+    float glow1 = exp(-d1 * d1 * 7.5) * uHand1Int * auraStrength;
     col += uHand1Col * glow1;
 
-    // Cinematic edge vignette
-    float vig = smoothstep(0.95, 0.28, length(vUv - 0.5));
-    col *= mix(0.62, 1.0, vig);
+    // Subtle cinematic edge vignette
+    float vig = smoothstep(1.02, 0.32, length(vUv - 0.5));
+    col *= mix(0.68, 1.0, vig);
 
-    // Lightning / Shockwave screen flash
-    col += vec3(0.75, 0.88, 1.0) * uFlash;
+    // Restrained lightning / shockwave flash (never blinds the user)
+    col += vec3(0.65, 0.82, 1.0) * (uFlash * 0.42);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -249,7 +255,7 @@ export class MagicEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.setPixelRatio(pr);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -289,6 +295,7 @@ export class MagicEngine {
       uniforms: {
         uVideoTex: { value: this.videoTexture },
         uHasVideo: { value: 0 },
+        uVideoGain: { value: 0.52 },
         uUvScale: { value: new THREE.Vector2(1, 1) },
         uUvOffset: { value: new THREE.Vector2(0, 0) },
         uTime: { value: 0 },
@@ -332,17 +339,18 @@ export class MagicEngine {
     this.skeletonLines.frustumCulled = false;
     this.scene.add(this.skeletonLines);
 
-    // Real GPU Post-Processing: EffectComposer + UnrealBloomPass (bypassed on software WebGL)
+    // Real GPU Post-Processing: EffectComposer + UnrealBloomPass + OutputPass (proper ACES tone mapping!)
     if (!this.isSoftwareGl) {
       const composer = new EffectComposer(this.renderer);
       composer.addPass(new RenderPass(this.scene, this.camera));
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5),
         MODE_CONFIGS.fire_ice.bloomStrength,
-        0.55,
+        0.34,
         MODE_CONFIGS.fire_ice.bloomThreshold
       );
       composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
       this.composer = composer;
       this.bloomPass = bloomPass;
       this.renderer.compile(this.scene, this.camera);
@@ -411,6 +419,11 @@ export class MagicEngine {
 
   setShowSkeleton(show: boolean): void {
     this.showSkeleton = show;
+  }
+
+  setBackdropLevel(level: BackdropLevel): void {
+    const gain = level === 'dark' ? 0.28 : level === 'balanced' ? 0.52 : 0.74;
+    this.backdropMat.uniforms.uVideoGain.value = gain;
   }
 
   clearTrails(): void {
@@ -849,20 +862,21 @@ export class MagicEngine {
         }
       }
 
-      // Continuous hand particle emission (velocity-inheriting + mode-tailored!)
+      // Continuous hand particle emission (crisp around fingertips & palm so real hand stays clearly visible!)
       if (h.intensity > 0.08) {
-        const perFrame = Math.max(5, Math.round((this.mode === 'lightning' ? 8 : 16) * h.intensity * emissionScale));
+        const baseCount = this.mode === 'lightning' ? 6 : this.source === 'camera' ? 10 : 14;
+        const perFrame = Math.max(4, Math.round(baseCount * h.intensity * emissionScale));
         for (let i = 0; i < perFrame; i++) {
-          // Pick fingertip or palm landmark
-          const lmIdx = i % 3 === 0 ? 9 : [4, 8, 12, 16, 20][i % 5];
+          // Focus emissions along fingertips so palm stays clear and sharp on webcam
+          const lmIdx = i % 5 === 0 ? 9 : [4, 8, 12, 16, 20][i % 5];
           const emitW = this.mapLandmark(h.landmarks[lmIdx]).world;
           const handShape =
             this.mode === 'fire_ice' && slot === 1 ? 1 : shapeForMode;
 
           this.particles.spawnParticle(
             {
-              x: emitW.x + (Math.random() - 0.5) * 0.34,
-              y: emitW.y + (Math.random() - 0.5) * 0.34,
+              x: emitW.x + (Math.random() - 0.5) * 0.32,
+              y: emitW.y + (Math.random() - 0.5) * 0.32,
               z: emitW.z + (Math.random() - 0.5) * 0.25,
             },
             {
@@ -872,8 +886,8 @@ export class MagicEngine {
             },
             pal,
             {
-              size: (0.34 + Math.random() * 0.42) * cfg.physics.sizeScale,
-              decay: cfg.physics.decayRate * (0.72 + Math.random() * 0.48),
+              size: (0.26 + Math.random() * 0.34) * cfg.physics.sizeScale,
+              decay: cfg.physics.decayRate * (0.78 + Math.random() * 0.45),
               shape: handShape,
               handSlot: slot,
             }

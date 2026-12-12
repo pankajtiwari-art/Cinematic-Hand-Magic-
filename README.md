@@ -99,15 +99,21 @@ git clone https://github.com/PankajTiwari-Art/Cinematic-Hand-Magic-.git
 cd Cinematic-Hand-Magic-
 ```
 
-2. **Serve the project** (example with Python)
+2. **Install & run locally**
 ```bash
-python -m http.server 8000
+npm install
+npm run dev
 ```
-or use Live Server in VS Code.
 
-3. **Open** `http://localhost:8000` in your browser.
+3. **Open** `http://localhost:3000` in your browser and allow camera access (or click **Interactive Demo** to try without a camera).
 
-4. **Allow camera** when prompted and start gesturing!
+### Deploying to GitHub Pages (Important)
+
+This project is built with Vite + Three.js + React and includes `.github/workflows/deploy.yml` with relative asset paths (`base: './'`).
+To publish cleanly to GitHub Pages (no blank white page):
+1. Push your code to the `main` branch.
+2. In your GitHub repo, open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
+3. The included workflow automatically builds `dist/` and publishes your live site!
 
 ---
 

@@ -80,9 +80,9 @@ const PARTICLE_FRAG = /* glsl */ `
       coreMix = smoothstep(0.26, 0.0, dist);
     }
 
-    vec3 col = mix(vColorEdge, vColorCore, clamp(coreMix + vLife * 0.25, 0.0, 1.0));
-    float fade = smoothstep(0.0, 0.18, vLife) * clamp(vLife, 0.0, 1.0);
-    gl_FragColor = vec4(col * (1.15 + coreMix * 0.5), alpha * fade);
+    vec3 col = mix(vColorEdge, vColorCore, clamp(coreMix * 0.85 + vLife * 0.15, 0.0, 1.0));
+    float fade = smoothstep(0.0, 0.22, vLife) * clamp(vLife, 0.0, 1.0);
+    gl_FragColor = vec4(col * (0.95 + coreMix * 0.3), alpha * fade * 0.68);
   }
 `;
 

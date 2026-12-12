@@ -10,12 +10,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Sun,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import { MODE_CONFIGS, MODE_ORDER, PowerMode, QualityPreset } from '../engine/modes';
-import { InputSource } from '../engine/magicScene';
+import { BackdropLevel, InputSource } from '../engine/magicScene';
 
 interface ControlDockProps {
   mode: PowerMode;
@@ -23,6 +24,7 @@ interface ControlDockProps {
   audioEnabled: boolean;
   quality: QualityPreset;
   effectiveQuality: 'low' | 'high' | 'ultra';
+  backdropLevel: BackdropLevel;
   isRecording: boolean;
   recordingSec: number;
   collapsed: boolean;
@@ -30,6 +32,7 @@ interface ControlDockProps {
   onToggleSource: () => void;
   onToggleAudio: () => void;
   onCycleQuality: () => void;
+  onCycleBackdrop: () => void;
   onClearTrails: () => void;
   onTriggerShockwave: () => void;
   onSnapshot: () => void;
@@ -50,6 +53,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   audioEnabled,
   quality,
   effectiveQuality,
+  backdropLevel,
   isRecording,
   recordingSec,
   collapsed,
@@ -57,6 +61,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onToggleSource,
   onToggleAudio,
   onCycleQuality,
+  onCycleBackdrop,
   onClearTrails,
   onTriggerShockwave,
   onSnapshot,
@@ -225,6 +230,22 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   <span>Record</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleBackdrop}
+              aria-label="Adjust camera brightness"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/12 text-slate-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>
+                {backdropLevel === 'dark'
+                  ? 'Cam: Dim'
+                  : backdropLevel === 'balanced'
+                    ? 'Cam: Balanced'
+                    : 'Cam: Clear'}
+              </span>
             </button>
 
             <button
