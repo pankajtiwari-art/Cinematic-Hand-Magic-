@@ -528,14 +528,14 @@ export class MagicParticleSystem {
           const dy = hand.worldPalm.y - py;
           const distSq = dx * dx + dy * dy + 0.15;
 
-          if (mode === 'cosmic') {
+          if (mode === 'cosmic' || mode === 'shadow_void') {
             // Fist compresses particles rapidly inward into a singularity; Open orbits them!
             const pull = hand.isFist ? 14.0 : 2.2;
             const invDist = 1 / Math.sqrt(distSq);
             const swirlDir = slotIdx === 0 ? 1 : -1;
             vx += (dx * invDist * pull - dy * invDist * cfg.swirl * swirlDir) * dt;
             vy += (dy * invDist * pull + dx * invDist * cfg.swirl * swirlDir) * dt;
-          } else if (mode === 'red_blue' || mode === 'golden') {
+          } else if (mode === 'red_blue' || mode === 'golden' || mode === 'portal') {
             const invDist = 1 / Math.sqrt(distSq);
             const swirlDir = slotIdx === 0 ? 1 : -1;
             vx += -dy * invDist * cfg.swirl * swirlDir * dt * 0.7;

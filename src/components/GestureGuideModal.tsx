@@ -9,37 +9,41 @@ interface GestureGuideModalProps {
 const GESTURES = [
   {
     name: 'Open Palm',
-    detail: 'Unleash elemental energy — throw fast to fling fire, ice shards, and sparks.',
+    detail: 'Unleash elemental energy — throw fast to fling fire, ice shards, and plasma sparks.',
   },
   {
     name: 'Fist → Open Palm',
-    detail: 'In Cosmic mode, fist implodes the nebula; opening triggers a Supernova shockwave.',
+    detail: 'In Cosmic or Shadow Void, fist implodes matter; opening triggers a Supernova shockwave.',
   },
   {
     name: 'Pinch (Thumb + Index)',
-    detail: 'Air-draw floating glowing calligraphy ribbons in all 6 modes. Press C to clear.',
+    detail: 'Air-sculpt with 3 brush styles (Stardust, Plasma Ink, Crystal) across all 10 modes.',
   },
   {
     name: 'Hold 3 Fingers (0.65s)',
-    detail: 'Cycle to the next elemental mode with circular hold feedback and cooldown protection.',
+    detail: 'Cycle to the next elemental mode with circular progress feedback and cooldown safety.',
   },
   {
-    name: 'Two-Hand Energy Orb',
-    detail: 'Hold both open palms facing each other to charge a plasma core, then pull apart to blast.',
+    name: 'Two-Hand Fusion & Energy Orb',
+    detail: 'Bring open palms near each other to spark Elemental Fusion or charge a 3D Plasma Core.',
   },
   {
     name: 'Hand Clap',
-    detail: 'Bring separated open palms together for a screen-shaking 3D shockwave ring & bass boom.',
+    detail: 'Clap separated open palms for a 3D shockwave ring, combo chain boost, and sub-bass boom.',
   },
 ];
 
 const SHORTCUTS = [
-  { key: '1 – 6', action: 'Switch elemental mode directly' },
+  { key: '1 – 9, 0', action: 'Switch all 10 elemental modes' },
+  { key: 'T', action: 'Toggle Bullet-Time Freeze (0.06× physics)' },
+  { key: 'X', action: 'Open / close Studio FX drawer' },
+  { key: 'B', action: 'Cycle Pinch air-sculpting brush' },
+  { key: 'S', action: 'Toggle Auto-Showreel mode tour' },
   { key: 'Space', action: 'Trigger Clap Shockwave (Demo mode)' },
   { key: 'Shift + Move', action: 'Pinch Air-Draw (Demo mode)' },
   { key: 'Hold F', action: 'Close Fists / Implode (Demo mode)' },
   { key: 'C', action: 'Clear air-drawn trails' },
-  { key: 'M', action: 'Toggle procedural sound' },
+  { key: 'M', action: 'Mute / unmute procedural sound' },
   { key: 'H', action: 'Hide / show control dock (Zen mode)' },
 ];
 
@@ -104,8 +108,8 @@ export const GestureGuideModal: React.FC<GestureGuideModalProps> = ({ open, onCl
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold text-white mb-3">Keyboard &amp; Demo Controls</h3>
-            <ul className="space-y-2.5">
+            <h3 className="text-sm font-semibold text-white mb-3">Keyboard &amp; Studio Shortcuts</h3>
+            <ul className="space-y-2">
               {SHORTCUTS.map((s) => (
                 <li
                   key={s.key}

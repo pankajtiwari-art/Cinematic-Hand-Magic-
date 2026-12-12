@@ -4,9 +4,15 @@ export type PowerMode =
   | 'red_blue'
   | 'cosmic'
   | 'golden'
-  | 'nature';
+  | 'nature'
+  | 'portal'
+  | 'plasma_beam'
+  | 'shadow_void'
+  | 'prism';
 
 export type QualityPreset = 'auto' | 'low' | 'high' | 'ultra';
+export type BrushStyle = 'stardust' | 'plasma_ink' | 'crystal';
+export type AtmospherePreset = 'obsidian' | 'cyber_dusk' | 'solar_warmth' | 'natural';
 
 export interface HandPalette {
   core: [number, number, number];
@@ -25,6 +31,8 @@ export interface ModeConfig {
   accentHex: string;
   leftHand: HandPalette;
   rightHand: HandPalette;
+  fusionHex: string;
+  fusionLabel: string;
   bloomStrength: number;
   bloomThreshold: number;
   physics: {
@@ -44,6 +52,10 @@ export const MODE_ORDER: PowerMode[] = [
   'cosmic',
   'golden',
   'nature',
+  'portal',
+  'plasma_beam',
+  'shadow_void',
+  'prism',
 ];
 
 export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
@@ -52,7 +64,7 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
     key: '1',
     name: 'Fire & Ice',
     shortName: 'Fire & Ice',
-    subtitle: 'Curl-noise embers & crystalline frost shards',
+    subtitle: 'Curl-noise embers & tumbling crystalline frost shards',
     accentHex: '#f97316',
     leftHand: {
       core: [1.0, 0.96, 0.72],
@@ -68,6 +80,8 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#38bdf8',
       label: 'Glacial Frost',
     },
+    fusionHex: '#93c5fd',
+    fusionLabel: 'Frost-Fire Nova',
     bloomStrength: 0.46,
     bloomThreshold: 0.84,
     physics: {
@@ -76,7 +90,7 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       drag: 1.35,
       swirl: 0.7,
       decayRate: 1.15,
-      sizeScale: 1.15,
+      sizeScale: 1.12,
     },
   },
   lightning: {
@@ -100,7 +114,9 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#818cf8',
       label: 'Storm Conduit',
     },
-    bloomStrength: 0.58,
+    fusionHex: '#e0f2fe',
+    fusionLabel: 'Supercell Discharge',
+    bloomStrength: 0.56,
     bloomThreshold: 0.8,
     physics: {
       buoyancy: 0.6,
@@ -116,7 +132,7 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
     key: '3',
     name: 'Red & Blue',
     shortName: 'Red & Blue',
-    subtitle: 'Opposing polarity streams & violet fusion core',
+    subtitle: 'Opposing polarity streams & Hollow Purple fusion',
     accentHex: '#ef4444',
     leftHand: {
       core: [1.0, 0.84, 0.84],
@@ -132,6 +148,8 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#2563eb',
       label: 'Cobalt Polarity',
     },
+    fusionHex: '#a855f7',
+    fusionLabel: 'Hollow Purple Singularity',
     bloomStrength: 0.5,
     bloomThreshold: 0.82,
     physics: {
@@ -164,6 +182,8 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#22d3ee',
       label: 'Cyan Singularity',
     },
+    fusionHex: '#c084fc',
+    fusionLabel: 'Quasar Collapse',
     bloomStrength: 0.52,
     bloomThreshold: 0.82,
     physics: {
@@ -172,7 +192,7 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       drag: 0.9,
       swirl: 4.4,
       decayRate: 0.85,
-      sizeScale: 1.1,
+      sizeScale: 1.08,
     },
   },
   golden: {
@@ -196,6 +216,8 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#f59e0b',
       label: 'Solar Sigil',
     },
+    fusionHex: '#fde047',
+    fusionLabel: 'Sanctum Resonance',
     bloomStrength: 0.52,
     bloomThreshold: 0.82,
     physics: {
@@ -228,6 +250,8 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       hex: '#a3e635',
       label: 'Firefly Drift',
     },
+    fusionHex: '#86efac',
+    fusionLabel: 'Forest Bloom',
     bloomStrength: 0.42,
     bloomThreshold: 0.86,
     physics: {
@@ -239,9 +263,184 @@ export const MODE_CONFIGS: Record<PowerMode, ModeConfig> = {
       sizeScale: 1.0,
     },
   },
+  portal: {
+    id: 'portal',
+    key: '7',
+    name: 'Arcane Portal',
+    shortName: 'Portal',
+    subtitle: '3D Sling-Ring spark vortex opening in mid-air',
+    accentHex: '#fb923c',
+    leftHand: {
+      core: [1.0, 0.96, 0.76],
+      mid: [1.0, 0.52, 0.08],
+      edge: [0.85, 0.2, 0.02],
+      hex: '#fb923c',
+      label: 'Sling Sparks',
+    },
+    rightHand: {
+      core: [1.0, 0.92, 0.65],
+      mid: [0.98, 0.42, 0.06],
+      edge: [0.72, 0.14, 0.02],
+      hex: '#f97316',
+      label: 'Rift Weaver',
+    },
+    fusionHex: '#fed7aa',
+    fusionLabel: 'Dimensional Breach',
+    bloomStrength: 0.54,
+    bloomThreshold: 0.81,
+    physics: {
+      buoyancy: -1.4,
+      turbulence: 1.35,
+      drag: 0.85,
+      swirl: 4.8,
+      decayRate: 0.95,
+      sizeScale: 0.96,
+    },
+  },
+  plasma_beam: {
+    id: 'plasma_beam',
+    key: '8',
+    name: 'Plasma Beam',
+    shortName: 'Plasma',
+    subtitle: 'Twin-hand 3D energy laser beam & spiral helix rings',
+    accentHex: '#06b6d4',
+    leftHand: {
+      core: [0.92, 1.0, 1.0],
+      mid: [0.06, 0.84, 0.96],
+      edge: [0.04, 0.36, 0.88],
+      hex: '#22d3ee',
+      label: 'Ion Emitter',
+    },
+    rightHand: {
+      core: [1.0, 0.94, 0.84],
+      mid: [0.98, 0.46, 0.24],
+      edge: [0.82, 0.14, 0.36],
+      hex: '#fb7185',
+      label: 'Plasma Accelerator',
+    },
+    fusionHex: '#67e8f9',
+    fusionLabel: 'Hyperbeam Surge',
+    bloomStrength: 0.56,
+    bloomThreshold: 0.8,
+    physics: {
+      buoyancy: 0.2,
+      turbulence: 1.15,
+      drag: 1.6,
+      swirl: 3.4,
+      decayRate: 1.35,
+      sizeScale: 1.02,
+    },
+  },
+  shadow_void: {
+    id: 'shadow_void',
+    key: '9',
+    name: 'Shadow Void',
+    shortName: 'Shadow',
+    subtitle: 'Dark matter tendrils, ultraviolet arcs & gravity pull',
+    accentHex: '#8b5cf6',
+    leftHand: {
+      core: [0.88, 0.78, 1.0],
+      mid: [0.46, 0.16, 0.92],
+      edge: [0.16, 0.02, 0.44],
+      hex: '#8b5cf6',
+      label: 'Abyssal Pulse',
+    },
+    rightHand: {
+      core: [0.96, 0.82, 1.0],
+      mid: [0.68, 0.12, 0.78],
+      edge: [0.22, 0.02, 0.38],
+      hex: '#a855f7',
+      label: 'Umbral Rift',
+    },
+    fusionHex: '#c4b5fd',
+    fusionLabel: 'Eclipse Singularity',
+    bloomStrength: 0.5,
+    bloomThreshold: 0.82,
+    physics: {
+      buoyancy: -0.4,
+      turbulence: 2.2,
+      drag: 1.1,
+      swirl: 5.2,
+      decayRate: 0.9,
+      sizeScale: 1.15,
+    },
+  },
+  prism: {
+    id: 'prism',
+    key: '0',
+    name: 'Prism Spectrum',
+    shortName: 'Prism',
+    subtitle: 'Iridescent aurora ribbons & rainbow crystal glints',
+    accentHex: '#ec4899',
+    leftHand: {
+      core: [1.0, 0.96, 1.0],
+      mid: [0.96, 0.34, 0.68],
+      edge: [0.48, 0.18, 0.95],
+      hex: '#f472b6',
+      label: 'Chromatic Arc',
+    },
+    rightHand: {
+      core: [0.96, 1.0, 0.98],
+      mid: [0.22, 0.94, 0.78],
+      edge: [0.12, 0.44, 0.96],
+      hex: '#2dd4bf',
+      label: 'Aurora Shard',
+    },
+    fusionHex: '#f9a8d4',
+    fusionLabel: 'Prismatic Convergence',
+    bloomStrength: 0.48,
+    bloomThreshold: 0.83,
+    physics: {
+      buoyancy: 0.75,
+      turbulence: 1.65,
+      drag: 1.25,
+      swirl: 2.4,
+      decayRate: 0.88,
+      sizeScale: 1.04,
+    },
+  },
 };
 
-export function resolveHandPalette(mode: PowerMode, handIndex: 0 | 1): HandPalette {
+/** Converts hue (0..1) into vivid RGB triplet for Prism Spectrum dynamic rainbow shifting */
+export function hslToRgb(h: number, s = 0.92, l = 0.58): [number, number, number] {
+  const hue = ((h % 1) + 1) % 1;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [hue2rgb(hue + 1 / 3), hue2rgb(hue), hue2rgb(hue - 1 / 3)];
+}
+
+export function resolveHandPalette(
+  mode: PowerMode,
+  handIndex: 0 | 1,
+  elapsedSec = 0
+): HandPalette {
+  if (mode === 'prism') {
+    const baseHue = (elapsedSec * 0.22 + (handIndex === 0 ? 0 : 0.48)) % 1;
+    const mid = hslToRgb(baseHue, 0.95, 0.58);
+    const edge = hslToRgb(baseHue + 0.14, 0.9, 0.42);
+    const core: [number, number, number] = [
+      Math.min(1, mid[0] * 0.45 + 0.6),
+      Math.min(1, mid[1] * 0.45 + 0.6),
+      Math.min(1, mid[2] * 0.45 + 0.6),
+    ];
+    const toHex = (c: number) => Math.round(Math.max(0, Math.min(255, c * 255))).toString(16).padStart(2, '0');
+    return {
+      core,
+      mid,
+      edge,
+      hex: `#${toHex(mid[0])}${toHex(mid[1])}${toHex(mid[2])}`,
+      label: handIndex === 0 ? 'Prism Alpha' : 'Prism Omega',
+    };
+  }
   const cfg = MODE_CONFIGS[mode];
   return handIndex === 0 ? cfg.leftHand : cfg.rightHand;
 }

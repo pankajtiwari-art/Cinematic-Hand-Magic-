@@ -5,7 +5,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
+import { ArcanePortalVortex, KineticSatelliteSystem, PlasmaBeamSystem } from './arcaneVfx';
 import { ProceduralAudioEngine } from './audioEngine';
+import { ComboState, SpellComboTracker, SpellEventType } from './comboTracker';
 import { DemoPointerState, sampleDemoHands } from './demoHands';
 import { EldritchShieldPair } from './eldritchShield';
 import { GestureRecognizer, HAND_CONNECTIONS, RawHandInput } from './gestures';
@@ -21,6 +23,8 @@ import {
   viewportToWorld,
 } from './math';
 import {
+  AtmospherePreset,
+  BrushStyle,
   getNextMode,
   MODE_CONFIGS,
   MODE_ORDER,
@@ -33,6 +37,7 @@ import { CanvasMediaRecorder } from './recorder';
 
 export type InputSource = 'camera' | 'demo';
 export type BackdropLevel = 'dark' | 'balanced' | 'clear';
+export type CameraFacing = 'user' | 'environment';
 
 export interface SceneTelemetry {
   fps: number;
@@ -44,6 +49,9 @@ export interface SceneTelemetry {
   recordingSec: number;
   effectiveQuality: 'low' | 'high' | 'ultra';
   activeGestureLabel: string;
+  combo: ComboState;
+  micEnergy: number;
+  fusionActive: boolean;
 }
 
 export interface MagicEngineCallbacks {
@@ -64,7 +72,10 @@ const BACKDROP_VERT = /* glsl */ `
 const BACKDROP_FRAG = /* glsl */ `
   uniform sampler2D uVideoTex;
   uniform float uHasVideo;
+  uniform float uMirrored;
   uniform float uVideoGain;
+  uniform vec3 uAtmosphereTint;
+  uniform float uTimeFrozen;
   uniform vec2 uUvScale;
   uniform vec2 uUvOffset;
   uniform float uTime;
@@ -82,30 +93,33 @@ const BACKDROP_FRAG = /* glsl */ `
   void main() {
     vec3 col;
     if (uHasVideo > 0.5) {
-      // Exact object-fit: cover + horizontal selfie mirror (zero stretch!)
-      vec2 mirrored = vec2(1.0 - vUv.x, vUv.y);
-      vec2 sampleUv = mirrored * uUvScale + uUvOffset;
+      vec2 baseUv = uMirrored > 0.5 ? vec2(1.0 - vUv.x, vUv.y) : vUv;
+      vec2 sampleUv = baseUv * uUvScale + uUvOffset;
       vec3 raw = texture2D(uVideoTex, sampleUv).rgb;
-      // Exact sRGB -> linear conversion so OutputPass ACES tone mapping + sRGB encoding renders
-      // crisp, natural hands while staying strictly below the 0.80 bloom threshold (zero washout!)
+      // Exact sRGB -> linear conversion capped strictly below 0.80 bloom threshold
+      // so face & hands remain crystal-clear and never wash out under UnrealBloomPass!
       vec3 linearCam = pow(max(raw, vec3(0.0)), vec3(2.2));
-      col = min(linearCam * uVideoGain, vec3(0.72));
+      col = min(linearCam * uVideoGain * uAtmosphereTint, vec3(0.70));
     } else {
-      // Deep obsidian atmospheric studio stage for Interactive Demo Mode
       vec2 centered = vUv - 0.5;
       float radial = length(centered * vec2(1.35, 1.0));
-      vec3 baseDark = vec3(0.022, 0.028, 0.048);
-      vec3 horizonTint = uAccent * 0.07;
+      vec3 baseDark = vec3(0.022, 0.028, 0.048) * uAtmosphereTint;
+      vec3 horizonTint = uAccent * 0.075;
       float mist = sin(vUv.x * 5.0 + uTime * 0.35) * cos(vUv.y * 4.0 - uTime * 0.25) * 0.5 + 0.5;
       col = mix(baseDark + horizonTint * (0.45 + mist * 0.35), vec3(0.010, 0.013, 0.022), smoothstep(0.0, 0.85, radial));
-      // Subtle architectural floor horizon grid lines for spatial depth
       float gridX = smoothstep(0.985, 1.0, abs(sin(vUv.x * 38.0)));
       float gridY = smoothstep(0.985, 1.0, abs(sin(vUv.y * 22.0)));
       float gridMask = smoothstep(0.55, 0.0, vUv.y) * 0.055;
       col += (gridX + gridY) * gridMask * mix(vec3(0.4, 0.5, 0.7), uAccent, 0.5);
     }
 
-    // Gentle ambient aura illumination around active hands (low enough to keep fingers sharp)
+    // Bullet-time / Time-Freeze subtle cool desaturation edge tint
+    if (uTimeFrozen > 0.02) {
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 frozenCol = mix(vec3(lum), vec3(lum * 0.82, lum * 0.96, lum * 1.25), 0.7);
+      col = mix(col, frozenCol, uTimeFrozen * 0.55);
+    }
+
     float auraStrength = uHasVideo > 0.5 ? 0.14 : 0.34;
     float d0 = length((vUv - uHand0Uv) * vec2(1.4, 1.0));
     float glow0 = exp(-d0 * d0 * 7.5) * uHand0Int * auraStrength;
@@ -115,12 +129,10 @@ const BACKDROP_FRAG = /* glsl */ `
     float glow1 = exp(-d1 * d1 * 7.5) * uHand1Int * auraStrength;
     col += uHand1Col * glow1;
 
-    // Subtle cinematic edge vignette
     float vig = smoothstep(1.02, 0.32, length(vUv - 0.5));
     col *= mix(0.68, 1.0, vig);
 
-    // Restrained lightning / shockwave flash (never blinds the user)
-    col += vec3(0.65, 0.82, 1.0) * (uFlash * 0.42);
+    col += vec3(0.65, 0.82, 1.0) * (uFlash * 0.40);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -141,11 +153,18 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+const ATMOSPHERE_TINTS: Record<AtmospherePreset, [number, number, number]> = {
+  obsidian: [0.94, 0.96, 1.06],
+  cyber_dusk: [0.88, 0.9, 1.18],
+  solar_warmth: [1.1, 0.98, 0.86],
+  natural: [1.0, 1.0, 1.0],
+};
+
 /**
- * Complete Three.js WebGL2 Cinematic Hand Magic Engine.
- * Supports GPU UnrealBloomPass + software-WebGL safe pacing (afterDraw),
- * MediaPipe HandLandmarker GPU tracking + Webcam-free Interactive Sandbox Demo,
- * procedural audio synthesis, and 1-click snapshot/video recording.
+ * Complete Three.js WebGL2 Cinematic Hand Magic Engine v3.
+ * Features 10 elemental modes, Time-Freeze bullet time, Spell Combos, Live Mic Reactivity,
+ * Elemental Fusion, 3D Kinetic Satellites, Sling-Ring Portal, Twin-Hand Plasma Beam,
+ * Brush Styles, Atmosphere LUTs, Front/Rear Camera Flip, and Auto-Showreel!
  */
 export class MagicEngine {
   private readonly container: HTMLElement;
@@ -167,6 +186,10 @@ export class MagicEngine {
   private readonly particles: MagicParticleSystem;
   private readonly lightning: LightningSystem;
   private readonly shields: EldritchShieldPair;
+  private readonly portal: ArcanePortalVortex;
+  private readonly plasmaBeam: PlasmaBeamSystem;
+  private readonly satellites: KineticSatelliteSystem;
+
   private readonly skeletonLines: THREE.LineSegments;
   private readonly skeletonPositions = new Float32Array(2 * HAND_CONNECTIONS.length * 6);
   private readonly skeletonGeo: THREE.BufferGeometry;
@@ -176,14 +199,24 @@ export class MagicEngine {
   private readonly handLight1: THREE.PointLight;
 
   private readonly gestureRecognizer = new GestureRecognizer();
+  private readonly comboTracker = new SpellComboTracker();
   private readonly handTracker = new HandTracker();
   readonly audio = new ProceduralAudioEngine();
   readonly recorder = new CanvasMediaRecorder();
 
+  // Configurable studio features
   private mode: PowerMode = 'fire_ice';
   private source: InputSource = 'demo';
   private qualityPreset: QualityPreset = 'auto';
   private effectiveQuality: 'low' | 'high' | 'ultra' = 'high';
+  private brushStyle: BrushStyle = 'stardust';
+  private facingMode: CameraFacing = 'user';
+  private mirrored = true;
+  private timeFrozen = false;
+  private freezeBlend = 0;
+  private satellitesEnabled = true;
+  private fusionEnabled = true;
+  private showreelEnabled = false;
   private showSkeleton = true;
 
   private worldWidth = 14;
@@ -196,20 +229,22 @@ export class MagicEngine {
   private screenFlash = 0;
   private lightningIntensity = 0;
   private elapsed = 0;
+  private simElapsed = 0;
   private lastTimestamp = 0;
   private frameId = 0;
   private disposed = false;
   private contextLost = false;
   private mediaStream: MediaStream | null = null;
 
-  // Real frame-delta FPS & auto-tune accumulators
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
   private lastTelemetryAt = 0;
   private lastLightningSoundAt = 0;
+  private lastFusionSoundAt = -10;
+  private lastMicBurstAt = -10;
+  private showreelTimer = 0;
 
-  // Interactive Sandbox pointer state
   private readonly pointer: DemoPointerState = {
     active: false,
     x: 0.5,
@@ -229,9 +264,31 @@ export class MagicEngine {
     surgeEnergy: number;
     isFist: boolean;
     isOpen: boolean;
+    hexColor: string;
+    speed: number;
   }> = [
-    { present: false, worldPalm: { x: 0, y: 0, z: 0 }, palmNormal: { x: 0, y: 0, z: 1 }, intensity: 0, surgeEnergy: 0, isFist: false, isOpen: false },
-    { present: false, worldPalm: { x: 0, y: 0, z: 0 }, palmNormal: { x: 0, y: 0, z: 1 }, intensity: 0, surgeEnergy: 0, isFist: false, isOpen: false },
+    {
+      present: false,
+      worldPalm: { x: 0, y: 0, z: 0 },
+      palmNormal: { x: 0, y: 0, z: 1 },
+      intensity: 0,
+      surgeEnergy: 0,
+      isFist: false,
+      isOpen: false,
+      hexColor: '#ff6b1a',
+      speed: 0,
+    },
+    {
+      present: false,
+      worldPalm: { x: 0, y: 0, z: 0 },
+      palmNormal: { x: 0, y: 0, z: 1 },
+      intensity: 0,
+      surgeEnergy: 0,
+      isFist: false,
+      isOpen: false,
+      hexColor: '#38bdf8',
+      speed: 0,
+    },
   ];
 
   constructor(
@@ -245,7 +302,6 @@ export class MagicEngine {
 
     this.isSoftwareGl = detectSoftwareWebGL();
     this.effectiveQuality = this.isSoftwareGl ? 'low' : 'high';
-
     const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -266,7 +322,6 @@ export class MagicEngine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05060a);
 
-    // Studio RoomEnvironment PMREM reflections for 3D Ice Shards & Golden Shield Torus
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = this.envTexture;
@@ -275,7 +330,6 @@ export class MagicEngine {
     this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 60);
     this.camera.position.set(0, 0, 10);
 
-    // Warm/Cool Lighting Rig + Dynamic Hand Point Lights (capped at 2)
     const keyLight = new THREE.DirectionalLight(0xfff4e0, 1.8);
     keyLight.position.set(4, 6, 8);
     const hemiLight = new THREE.HemisphereLight(0x88ccff, 0x1a1428, 0.9);
@@ -283,7 +337,6 @@ export class MagicEngine {
     this.handLight1 = new THREE.PointLight(0x38bdf8, 0, 10);
     this.scene.add(keyLight, hemiLight, this.handLight0, this.handLight1);
 
-    // Video backdrop plane (cover-mapped & mirrored in GLSL)
     this.videoTexture = new THREE.VideoTexture(this.videoEl);
     this.videoTexture.colorSpace = THREE.SRGBColorSpace;
     this.videoTexture.minFilter = THREE.LinearFilter;
@@ -295,7 +348,10 @@ export class MagicEngine {
       uniforms: {
         uVideoTex: { value: this.videoTexture },
         uHasVideo: { value: 0 },
+        uMirrored: { value: 1 },
         uVideoGain: { value: 0.52 },
+        uAtmosphereTint: { value: new THREE.Vector3(...ATMOSPHERE_TINTS.obsidian) },
+        uTimeFrozen: { value: 0 },
         uUvScale: { value: new THREE.Vector2(1, 1) },
         uUvOffset: { value: new THREE.Vector2(0, 0) },
         uTime: { value: 0 },
@@ -317,14 +373,22 @@ export class MagicEngine {
     this.backdropMesh.renderOrder = -10;
     this.scene.add(this.backdropMesh);
 
-    // Core VFX Systems
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.particles = new MagicParticleSystem(pr);
     this.lightning = new LightningSystem();
     this.shields = new EldritchShieldPair(maxAniso);
-    this.scene.add(this.particles.group, this.lightning.group, this.shields.group);
+    this.portal = new ArcanePortalVortex();
+    this.plasmaBeam = new PlasmaBeamSystem();
+    this.satellites = new KineticSatelliteSystem();
+    this.scene.add(
+      this.particles.group,
+      this.lightning.group,
+      this.shields.group,
+      this.portal.group,
+      this.plasmaBeam.group,
+      this.satellites.mesh
+    );
 
-    // Subtle glowing wireframe hand skeleton overlay (especially helpful in Demo Mode)
     this.skeletonGeo = new THREE.BufferGeometry();
     this.skeletonGeo.setAttribute('position', new THREE.BufferAttribute(this.skeletonPositions, 3));
     this.skeletonGeo.setDrawRange(0, 0);
@@ -339,7 +403,6 @@ export class MagicEngine {
     this.skeletonLines.frustumCulled = false;
     this.scene.add(this.skeletonLines);
 
-    // Real GPU Post-Processing: EffectComposer + UnrealBloomPass + OutputPass (proper ACES tone mapping!)
     if (!this.isSoftwareGl) {
       const composer = new EffectComposer(this.renderer);
       composer.addPass(new RenderPass(this.scene, this.camera));
@@ -363,7 +426,6 @@ export class MagicEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
-    // Interactive Sandbox pointer bindings on canvas
     const dom = this.renderer.domElement;
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -382,13 +444,20 @@ export class MagicEngine {
     return this.renderer.domElement;
   }
 
+  private registerCombo(event: SpellEventType): void {
+    const { state, leveledUp } = this.comboTracker.register(event, this.elapsed);
+    if (leveledUp) {
+      this.audio.playComboChime(state.count);
+    }
+  }
+
   setMode(next: PowerMode, emitSparkle = true): void {
     if (this.mode === next) return;
     this.mode = next;
-    if (next !== 'fire_ice') {
+    if (next !== 'fire_ice' && next !== 'prism') {
       this.particles.clearShards();
     }
-    if (next !== 'lightning' && next !== 'red_blue') {
+    if (next !== 'lightning' && next !== 'red_blue' && next !== 'shadow_void') {
       this.lightning.clear();
     }
     const cfg = MODE_CONFIGS[next];
@@ -400,8 +469,9 @@ export class MagicEngine {
     this.audio.playModeSwitch(MODE_ORDER.indexOf(next));
 
     if (emitSparkle) {
-      this.particles.spawnBurst({ x: 0, y: 0, z: 0.2 }, cfg.leftHand, 40, 2.2, 6.2, 1, 0);
-      this.particles.spawnBurst({ x: 0, y: 0, z: 0.2 }, cfg.rightHand, 40, 2.2, 6.2, 1, 1);
+      this.registerCombo('mode_switch');
+      this.particles.spawnBurst({ x: 0, y: 0, z: 0.2 }, cfg.leftHand, 36, 2.2, 6.0, 1, 0);
+      this.particles.spawnBurst({ x: 0, y: 0, z: 0.2 }, cfg.rightHand, 36, 2.2, 6.0, 1, 1);
       this.particles.spawnShockwave({ x: 0, y: 0, z: 0.1 }, cfg.accentHex, 8.5, 2.1);
     }
     this.callbacks.onModeChange(next);
@@ -409,21 +479,68 @@ export class MagicEngine {
 
   setQuality(preset: QualityPreset): void {
     this.qualityPreset = preset;
-    if (preset !== 'auto') {
-      this.effectiveQuality = preset;
-    } else {
-      this.effectiveQuality = this.isSoftwareGl ? 'low' : 'high';
-    }
+    this.effectiveQuality =
+      preset === 'auto' ? (this.isSoftwareGl ? 'low' : 'high') : preset;
     this.applyQualityBudget();
-  }
-
-  setShowSkeleton(show: boolean): void {
-    this.showSkeleton = show;
   }
 
   setBackdropLevel(level: BackdropLevel): void {
     const gain = level === 'dark' ? 0.28 : level === 'balanced' ? 0.52 : 0.74;
     this.backdropMat.uniforms.uVideoGain.value = gain;
+  }
+
+  setAtmosphere(preset: AtmospherePreset): void {
+    const tint = ATMOSPHERE_TINTS[preset];
+    this.backdropMat.uniforms.uAtmosphereTint.value.set(tint[0], tint[1], tint[2]);
+  }
+
+  setBrushStyle(style: BrushStyle): void {
+    this.brushStyle = style;
+  }
+
+  setTimeFrozen(frozen: boolean): void {
+    if (this.timeFrozen === frozen) return;
+    this.timeFrozen = frozen;
+    this.audio.playTimeFreeze(frozen);
+    if (!frozen) {
+      // Dramatic unfreeze burst
+      const cfg = MODE_CONFIGS[this.mode];
+      this.particles.spawnShockwave({ x: 0, y: 0, z: 0.2 }, cfg.accentHex, 10, 2.2);
+      this.trauma = Math.min(1, this.trauma + 0.35);
+    }
+  }
+
+  setSatellitesEnabled(enabled: boolean): void {
+    this.satellitesEnabled = enabled;
+  }
+
+  setFusionEnabled(enabled: boolean): void {
+    this.fusionEnabled = enabled;
+  }
+
+  setShowreelEnabled(enabled: boolean): void {
+    this.showreelEnabled = enabled;
+    this.showreelTimer = 0;
+  }
+
+  setMirrored(nextMirrored: boolean): void {
+    this.mirrored = nextMirrored;
+    this.backdropMat.uniforms.uMirrored.value = nextMirrored ? 1 : 0;
+  }
+
+  async flipCamera(): Promise<CameraFacing> {
+    const next: CameraFacing = this.facingMode === 'user' ? 'environment' : 'user';
+    this.facingMode = next;
+    // Automatically un-mirror rear camera so world matches reality
+    this.setMirrored(next === 'user');
+    if (this.source === 'camera') {
+      await this.enableCamera(next);
+    }
+    return next;
+  }
+
+  setShowSkeleton(show: boolean): void {
+    this.showSkeleton = show;
   }
 
   clearTrails(): void {
@@ -432,7 +549,7 @@ export class MagicEngine {
 
   triggerClapDemo(): void {
     this.pointer.clapPulseUntil = this.elapsed + 0.22;
-    this.triggerShockwaveAt({ x: 0, y: 0, z: 0.2 });
+    this.triggerShockwaveAt({ x: 0, y: 0, z: 0.2 }, 'clap');
   }
 
   setDemoModifier(type: 'pinch' | 'fist', active: boolean): void {
@@ -445,12 +562,12 @@ export class MagicEngine {
   }
 
   captureSnapshot(): string {
-    // Render synchronously right before toDataURL so drawing buffer is guaranteed fresh
     this.renderFrame();
     return this.renderer.domElement.toDataURL('image/png');
   }
 
-  async enableCamera(): Promise<boolean> {
+  async enableCamera(facing: CameraFacing = this.facingMode): Promise<boolean> {
+    this.facingMode = facing;
     this.callbacks.onLoadingStage('Requesting camera permission...');
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -459,7 +576,7 @@ export class MagicEngine {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: 'user',
+          facingMode: facing,
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
@@ -546,7 +663,6 @@ export class MagicEngine {
   }
 
   private handleResize = (): void => {
-    // Integer dimensions prevent the original float-resize reallocation bug!
     const w = Math.max(1, Math.floor(this.container.clientWidth || window.innerWidth));
     const h = Math.max(1, Math.floor(this.container.clientHeight || window.innerHeight));
     this.viewWidth = w;
@@ -560,7 +676,6 @@ export class MagicEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
 
-    // Compute exact world dimensions at z = 0 (camera z = 10) and backdrop at z = -4 (dist = 14)
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     this.worldHeight = 2 * Math.tan(vFovRad / 2) * 10;
     this.worldWidth = this.worldHeight * this.camera.aspect;
@@ -611,10 +726,10 @@ export class MagicEngine {
     }
     this.pointer.isDown = true;
     this.pointer.isPinching = ev.shiftKey;
-    // Burst on click
-    const cfg = MODE_CONFIGS[this.mode];
+    const pal = resolveHandPalette(this.mode, 0, this.elapsed);
     const wp = viewportToWorld(this.pointer.x, this.pointer.y, 0, this.worldWidth, this.worldHeight);
-    this.particles.spawnBurst(wp, cfg.leftHand, 24, 1.8, 5.2, 1, 0);
+    this.particles.spawnBurst(wp, pal, 24, 1.8, 5.2, 1, 0);
+    this.registerCombo('surge');
     this.audio.playSurge(this.mode);
   };
 
@@ -633,18 +748,24 @@ export class MagicEngine {
   };
 
   private mapLandmark(lm: Vec3): { vp: { x: number; y: number }; world: Vec3 } {
-    const vp = landmarkToViewport(lm.x, lm.y, this.coverTransform, true);
+    const vp = landmarkToViewport(lm.x, lm.y, this.coverTransform, this.mirrored);
     const world = viewportToWorld(vp.x, vp.y, lm.z, this.worldWidth, this.worldHeight);
     return { vp, world };
   }
 
-  private triggerShockwaveAt(worldPos: Vec3): void {
+  private triggerShockwaveAt(worldPos: Vec3, event: SpellEventType = 'clap'): void {
+    this.registerCombo(event);
+    const combo = this.comboTracker.peek(this.elapsed);
     const cfg = MODE_CONFIGS[this.mode];
-    this.particles.spawnShockwave(worldPos, cfg.accentHex, 12.5, 1.85);
-    this.particles.spawnBurst(worldPos, cfg.leftHand, 48, 3.0, 8.5, 1, 0);
-    this.particles.spawnBurst(worldPos, cfg.rightHand, 48, 3.0, 8.5, 1, 1);
-    this.trauma = Math.min(1, this.trauma + 0.75);
-    this.screenFlash = Math.min(0.55, this.screenFlash + 0.35);
+    const p0 = resolveHandPalette(this.mode, 0, this.elapsed);
+    const p1 = resolveHandPalette(this.mode, 1, this.elapsed);
+    const scaleBoost = 1 + (combo.multiplier - 1) * 0.4;
+
+    this.particles.spawnShockwave(worldPos, cfg.fusionHex, 11.5 * scaleBoost, 1.85);
+    this.particles.spawnBurst(worldPos, p0, Math.round(40 * scaleBoost), 2.8, 8.2, 1, 0);
+    this.particles.spawnBurst(worldPos, p1, Math.round(40 * scaleBoost), 2.8, 8.2, 1, 1);
+    this.trauma = Math.min(1, this.trauma + 0.72);
+    this.screenFlash = Math.min(0.45, this.screenFlash + 0.28);
     this.audio.playClapShockwave();
   }
 
@@ -673,7 +794,7 @@ export class MagicEngine {
       if (state === gl.UNSIGNALED) {
         this.frameId = window.setTimeout(poll, 5);
       } else {
-        if (sync) gl.deleteSync(sync);
+        gl.deleteSync(sync);
         this.frameId = window.setTimeout(cb, 80);
       }
     };
@@ -689,7 +810,12 @@ export class MagicEngine {
     const dt = clamp(rawDt, 0.001, 0.05);
     this.elapsed += dt;
 
-    // True frame-to-frame FPS & Auto-Tune (fixes original JS-only timing bug)
+    // Time-Freeze smooth dilation (0.06x bullet-time!)
+    this.freezeBlend = damp(this.freezeBlend, this.timeFrozen ? 1 : 0, 8, dt);
+    const timeScale = 1 - this.freezeBlend * 0.94;
+    const simDt = dt * timeScale;
+    this.simElapsed += simDt;
+
     if (rawDt > 0.001 && rawDt < 0.5) {
       this.fpsAccum += rawDt;
       this.fpsFrames++;
@@ -711,7 +837,7 @@ export class MagicEngine {
     }
 
     if (!this.contextLost) {
-      this.updateSimulation(nowMs, dt);
+      this.updateSimulation(nowMs, dt, simDt);
       this.renderFrame();
     }
 
@@ -722,8 +848,20 @@ export class MagicEngine {
     }
   };
 
-  private updateSimulation(nowMs: number, dt: number): void {
-    // 1. Sample raw hands (Camera MediaPipe OR Interactive Demo)
+  private updateSimulation(nowMs: number, dt: number, simDt: number): void {
+    // Auto-Showreel choreographer (cycles all 10 modes dramatically!)
+    if (this.showreelEnabled) {
+      this.showreelTimer += dt;
+      if (this.showreelTimer >= 4.8) {
+        this.showreelTimer = 0;
+        this.setMode(getNextMode(this.mode), true);
+      }
+    }
+
+    // Live Microphone Audio-Reactivity bands
+    const mic = this.audio.getMicBands();
+
+    // 1. Sample raw hands
     let rawHands: RawHandInput[];
     if (this.source === 'camera') {
       if (this.videoEl.videoWidth > 0) {
@@ -734,40 +872,38 @@ export class MagicEngine {
       rawHands = sampleDemoHands(this.elapsed, this.pointer, this.camera.aspect);
     }
 
-    // 2. Run pure GestureRecognizer
+    // 2. Run pure GestureRecognizer (always real-time dt even in Time-Freeze!)
     const g = this.gestureRecognizer.update(rawHands, dt, this.elapsed);
 
     if (g.modeSwitchTriggered) {
-      const next = getNextMode(this.mode);
-      this.setMode(next, true);
+      this.setMode(getNextMode(this.mode), true);
     }
 
     const cfg = MODE_CONFIGS[this.mode];
+    const combo = this.comboTracker.peek(this.elapsed);
     const shapeForMode =
-      this.mode === 'fire_ice'
+      this.mode === 'fire_ice' || this.mode === 'shadow_void'
         ? 0
-        : this.mode === 'lightning'
+        : this.mode === 'lightning' || this.mode === 'golden' || this.mode === 'portal' || this.mode === 'prism'
           ? 1
           : this.mode === 'nature'
             ? 2
-            : this.mode === 'cosmic'
-              ? 3
-              : this.mode === 'golden'
-                ? 1
-                : 0;
+            : 3;
 
-    // 3. Process per-hand world projections, lights, skeletons, and emitters
     let skelVerts = 0;
     let totalIntensity = 0;
     let maxSpeed = 0;
-    let gestureLabel = 'Idle';
+    let gestureLabel = this.timeFrozen ? 'Time Frozen' : 'Idle';
 
-    const emissionScale =
+    const qualityScale =
       this.effectiveQuality === 'ultra' ? 1.35 : this.effectiveQuality === 'high' ? 1.0 : 0.55;
+    const micBoost = 1 + mic.energy * 1.1;
+    const comboBoost = 1 + (combo.multiplier - 1) * 0.35;
+    const emissionScale = qualityScale * Math.min(1.6, micBoost * comboBoost);
 
     for (const slot of [0, 1] as const) {
       const h = g.hands[slot];
-      const pal = resolveHandPalette(this.mode, slot);
+      const pal = resolveHandPalette(this.mode, slot, this.elapsed);
       const mappedPalm = this.mapLandmark(h.palmCenter);
       const wp = mappedPalm.world;
 
@@ -778,15 +914,16 @@ export class MagicEngine {
       this._worldHands[slot].surgeEnergy = h.surgeEnergy;
       this._worldHands[slot].isFist = h.isFist;
       this._worldHands[slot].isOpen = h.isOpen;
+      this._worldHands[slot].hexColor = pal.hex;
+      this._worldHands[slot].speed = h.speed;
 
       totalIntensity += h.intensity;
       maxSpeed = Math.max(maxSpeed, h.speed);
 
-      // Update backdrop hand glow uniforms & 3D point lights
       const light = slot === 0 ? this.handLight0 : this.handLight1;
       light.color.set(pal.hex);
       light.position.set(wp.x, wp.y, wp.z + 2.0);
-      light.intensity = h.present ? h.intensity * 4.5 : 0;
+      light.intensity = h.present ? h.intensity * (4.0 + mic.bass * 3.0) : 0;
 
       if (slot === 0) {
         this.backdropMat.uniforms.uHand0Uv.value.set(mappedPalm.vp.x, 1 - mappedPalm.vp.y);
@@ -800,11 +937,13 @@ export class MagicEngine {
 
       if (!h.present) continue;
 
-      if (h.isPinch) gestureLabel = 'Pinch Drawing';
-      else if (h.isFist && this.mode === 'cosmic') gestureLabel = 'Gravity Implosion';
-      else if (h.isOpen) gestureLabel = cfg.name;
+      if (h.isPinch) gestureLabel = `Pinch Sculpt (${this.brushStyle.replace('_', ' ')})`;
+      else if (h.isFist && (this.mode === 'cosmic' || this.mode === 'shadow_void')) {
+        gestureLabel = 'Gravity Implosion';
+      } else if (h.isOpen && !this.timeFrozen) {
+        gestureLabel = cfg.name;
+      }
 
-      // Subtle wireframe hand skeleton in Demo mode (or when enabled)
       if (this.showSkeleton && (this.source === 'demo' || h.intensity > 0.05)) {
         for (const [aIdx, bIdx] of HAND_CONNECTIONS) {
           const wa = this.mapLandmark(h.landmarks[aIdx]).world;
@@ -820,17 +959,26 @@ export class MagicEngine {
         }
       }
 
-      // World throw velocity (mirrored X!)
+      const throwDirX = this.mirrored ? -1 : 1;
       const throwVel: Vec3 = {
-        x: -h.velocity.x * this.worldWidth * 0.28,
+        x: throwDirX * h.velocity.x * this.worldWidth * 0.28,
         y: -h.velocity.y * this.worldHeight * 0.28,
         z: 0,
       };
 
-      // Surge / Supernova burst (FIXED: always uses exact hand+mode palette!)
+      // Surge / Supernova burst
       if (h.surgeTriggered) {
-        const count = h.supernovaTriggered ? 65 : 28;
-        this.particles.spawnBurst(wp, pal, Math.round(count * emissionScale), 2.2, h.supernovaTriggered ? 7.8 : 5.4, 1, slot);
+        this.registerCombo(h.supernovaTriggered ? 'supernova' : 'surge');
+        const count = h.supernovaTriggered ? 62 : 28;
+        this.particles.spawnBurst(
+          wp,
+          pal,
+          Math.round(count * qualityScale),
+          2.2,
+          h.supernovaTriggered ? 7.8 : 5.4,
+          1,
+          slot
+        );
         if (h.supernovaTriggered) {
           this.particles.spawnShockwave(wp, pal.hex, 9.5, 2.0);
           this.trauma = Math.min(1, this.trauma + 0.45);
@@ -838,10 +986,16 @@ export class MagicEngine {
         this.audio.playSurge(this.mode);
       }
 
-      // Pinch Air-Drawing (FIXED: works in ALL 6 modes immediately, zero 10s delay!)
+      // Pinch Air-Sculpting (3 selectable brush styles across ALL 10 modes!)
       if (h.isPinch) {
         const pinchW = this.mapLandmark(h.pinchPoint).world;
-        const drawCount = Math.max(2, Math.round(4 * emissionScale));
+        const brushShape =
+          this.brushStyle === 'crystal' ? 1 : this.brushStyle === 'plasma_ink' ? 0 : 2;
+        const brushSize =
+          this.brushStyle === 'plasma_ink' ? 0.42 : this.brushStyle === 'crystal' ? 0.34 : 0.26;
+        const brushDecay =
+          this.brushStyle === 'crystal' ? 0.08 : this.brushStyle === 'plasma_ink' ? 0.14 : 0.11;
+        const drawCount = Math.max(2, Math.round(4 * qualityScale));
         for (let i = 0; i < drawCount; i++) {
           this.particles.spawnParticle(
             {
@@ -852,9 +1006,9 @@ export class MagicEngine {
             { x: 0, y: 0, z: 0 },
             pal,
             {
-              size: 0.28 + Math.random() * 0.22,
-              decay: 0.11, // long-lasting calligraphy ribbon!
-              shape: 1,
+              size: brushSize + Math.random() * 0.16,
+              decay: brushDecay,
+              shape: brushShape,
               isTrail: true,
               handSlot: slot,
             }
@@ -862,16 +1016,21 @@ export class MagicEngine {
         }
       }
 
-      // Continuous hand particle emission (crisp around fingertips & palm so real hand stays clearly visible!)
-      if (h.intensity > 0.08) {
-        const baseCount = this.mode === 'lightning' ? 6 : this.source === 'camera' ? 10 : 14;
+      // Bass beat burst when Mic Reactivity hears a strong beat!
+      if (mic.bass > 0.68 && this.elapsed - this.lastMicBurstAt > 0.22 && h.isOpen) {
+        this.lastMicBurstAt = this.elapsed;
+        this.particles.spawnBurst(wp, pal, Math.round(18 * qualityScale), 2.0, 5.2, 1, slot);
+      }
+
+      // Continuous hand emission (respects Time-Freeze!)
+      if (h.intensity > 0.08 && !this.timeFrozen) {
+        const baseCount =
+          this.mode === 'lightning' ? 6 : this.source === 'camera' ? 9 : 13;
         const perFrame = Math.max(4, Math.round(baseCount * h.intensity * emissionScale));
         for (let i = 0; i < perFrame; i++) {
-          // Focus emissions along fingertips so palm stays clear and sharp on webcam
           const lmIdx = i % 5 === 0 ? 9 : [4, 8, 12, 16, 20][i % 5];
           const emitW = this.mapLandmark(h.landmarks[lmIdx]).world;
-          const handShape =
-            this.mode === 'fire_ice' && slot === 1 ? 1 : shapeForMode;
+          const handShape = this.mode === 'fire_ice' && slot === 1 ? 1 : shapeForMode;
 
           this.particles.spawnParticle(
             {
@@ -894,28 +1053,32 @@ export class MagicEngine {
           );
         }
 
-        // Fire & Ice right hand: spawn 3D tumbling glossy crystalline Ice Shards!
-        if (this.mode === 'fire_ice' && slot === 1 && h.isOpen && Math.random() < 0.45 * emissionScale) {
+        // 3D tumbling crystal shards in Fire & Ice (right hand) & Prism mode!
+        if (
+          ((this.mode === 'fire_ice' && slot === 1) || this.mode === 'prism') &&
+          h.isOpen &&
+          Math.random() < 0.42 * qualityScale
+        ) {
           this.particles.spawnIceShard(wp, throwVel);
         }
 
-        // Golden mode: cascade bright sparks off the rim of the Eldritch shield
-        if (this.mode === 'golden' && h.isOpen) {
+        // Golden shield & Portal sling-ring tangential sparks!
+        if ((this.mode === 'golden' || this.mode === 'portal') && h.isOpen) {
           const rimAngle = Math.random() * Math.PI * 2;
-          const rimR = 1.25 * (0.75 + h.intensity * 0.4);
+          const rimR = this.mode === 'portal' ? 1.55 : 1.25 * (0.75 + h.intensity * 0.4);
           this.particles.spawnParticle(
             {
               x: wp.x + Math.cos(rimAngle) * rimR,
               y: wp.y + Math.sin(rimAngle) * rimR,
-              z: wp.z + 0.35,
+              z: wp.z + 0.3,
             },
             {
-              x: -Math.sin(rimAngle) * 2.6 + throwVel.x * 0.5,
-              y: Math.cos(rimAngle) * 2.6 - 0.6 + throwVel.y * 0.5,
+              x: -Math.sin(rimAngle) * 3.0 + throwVel.x * 0.45,
+              y: Math.cos(rimAngle) * 3.0 - 0.8 + throwVel.y * 0.45,
               z: (Math.random() - 0.5) * 0.7,
             },
             pal,
-            { size: 0.22 + Math.random() * 0.16, decay: 1.4, shape: 1, handSlot: slot }
+            { size: 0.22 + Math.random() * 0.16, decay: 1.35, shape: 1, handSlot: slot }
           );
         }
       }
@@ -924,112 +1087,180 @@ export class MagicEngine {
     this.skeletonGeo.setDrawRange(0, skelVerts);
     if (skelVerts > 0) {
       this.skeletonMat.color.set(cfg.accentHex);
-      this.skeletonMat.opacity = this.source === 'demo' ? 0.32 : 0.14;
+      this.skeletonMat.opacity = this.source === 'demo' ? 0.3 : 0.12;
       (this.skeletonGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // 4. Lightning Mode: Forked Fingertip Bolts + Inter-Hand Tesla Coil Arc!
-    const targetLightning = this.mode === 'lightning' && g.anyHandOpen ? 1 : 0;
+    // 3. Lightning, Shadow Void Ultraviolet Arcs & Red/Blue Fusion Arcs
+    const targetLightning =
+      (this.mode === 'lightning' || this.mode === 'shadow_void') && g.anyHandOpen ? 1 : 0;
     this.lightningIntensity = damp(this.lightningIntensity, targetLightning, 7.0, dt);
 
-    if (this.lightningIntensity > 0.05) {
+    if (this.lightningIntensity > 0.05 && !this.timeFrozen) {
       for (const slot of [0, 1] as const) {
         const h = g.hands[slot];
         if (!h.present || !h.isOpen) continue;
-        if (Math.random() < 0.42 * this.lightningIntensity) {
+        const prob = this.mode === 'lightning' ? 0.42 : 0.24;
+        if (Math.random() < prob * this.lightningIntensity) {
           const tipIdx = [4, 8, 12, 16, 20][Math.floor(Math.random() * 5)];
           const tipW = this.mapLandmark(h.landmarks[tipIdx]).world;
           this.lightning.spawnForkedBolt(tipW, 2.2 + Math.random() * 1.8, 2);
-          this.trauma = Math.min(1, this.trauma + 0.08);
-          if (Math.random() < 0.18) {
-            this.screenFlash = Math.min(0.28, this.screenFlash + 0.14);
+          this.trauma = Math.min(1, this.trauma + 0.07);
+          if (this.mode === 'lightning' && Math.random() < 0.16) {
+            this.screenFlash = Math.min(0.24, this.screenFlash + 0.12);
           }
-          if (this.elapsed - this.lastLightningSoundAt > 0.16) {
+          if (this.elapsed - this.lastLightningSoundAt > 0.18) {
             this.audio.playLightningCrack();
             this.lastLightningSoundAt = this.elapsed;
           }
         }
       }
 
-      // Inter-Hand Tesla Arc jumping directly between BOTH open palms!
-      if (g.interHandArcActive && Math.random() < 0.88) {
+      if (g.interHandArcActive && Math.random() < (this.mode === 'lightning' ? 0.88 : 0.45)) {
         this.lightning.spawnInterHandArc(
           this._worldHands[0].worldPalm,
           this._worldHands[1].worldPalm,
-          4
+          this.mode === 'lightning' ? 4 : 2
         );
-        gestureLabel = 'Inter-Hand Tesla Arc';
+        gestureLabel =
+          this.mode === 'lightning' ? 'Inter-Hand Tesla Arc' : 'Umbral Tendril Bridge';
       }
     }
 
-    // Red & Blue Polarity: violet fusion sparks & mini-arcs when both hands approach
-    if (this.mode === 'red_blue' && g.orbActive && g.orbCenter) {
+    // 4. Real-Time Dual-Hand Elemental Fusion (Feature #5)
+    let fusionActive = false;
+    if (this.fusionEnabled && g.orbActive && g.orbCenter && g.orbCharge > 0.25) {
+      fusionActive = true;
       const midW = this.mapLandmark(g.orbCenter).world;
+      const fusionCol = new THREE.Color(cfg.fusionHex);
       const fusionPal = {
-        core: [1.0, 0.85, 1.0] as [number, number, number],
-        mid: [0.75, 0.25, 1.0] as [number, number, number],
-        edge: [0.4, 0.05, 0.9] as [number, number, number],
-        hex: '#a855f7',
-        label: 'Fusion',
+        core: [1.0, 0.96, 1.0] as [number, number, number],
+        mid: [fusionCol.r, fusionCol.g, fusionCol.b] as [number, number, number],
+        edge: [fusionCol.r * 0.55, fusionCol.g * 0.55, fusionCol.b * 0.65] as [number, number, number],
+        hex: cfg.fusionHex,
+        label: cfg.fusionLabel,
       };
-      this.particles.spawnBurst(midW, fusionPal, 4, 1.2, 3.8, 1, 0);
-      if (Math.random() < 0.35) {
-        this.lightning.spawnInterHandArc(
-          this._worldHands[0].worldPalm,
-          this._worldHands[1].worldPalm,
-          1
-        );
+      if (!this.timeFrozen) {
+        this.particles.spawnBurst(midW, fusionPal, Math.round(5 * qualityScale), 1.4, 4.2, 1, 0);
+        if (Math.random() < 0.32) {
+          this.lightning.spawnInterHandArc(
+            this._worldHands[0].worldPalm,
+            this._worldHands[1].worldPalm,
+            2
+          );
+        }
       }
+      if (this.elapsed - this.lastFusionSoundAt > 2.2) {
+        this.lastFusionSoundAt = this.elapsed;
+        this.registerCombo('fusion');
+        this.audio.playFusionBlast();
+      }
+      gestureLabel = `Fusion: ${cfg.fusionLabel}`;
     }
 
-    // 5. Hand Clap Shockwave & Energy Orb Release
+    // 5. Hand Clap & Energy Orb Release
     if (g.clapTriggered && g.clapCenter) {
-      const clapW = this.mapLandmark(g.clapCenter).world;
-      this.triggerShockwaveAt(clapW);
+      this.triggerShockwaveAt(this.mapLandmark(g.clapCenter).world, 'clap');
       gestureLabel = 'Clap Shockwave!';
     }
-
     if (g.orbReleased && g.orbReleaseCenter) {
-      const relW = this.mapLandmark(g.orbReleaseCenter).world;
-      this.triggerShockwaveAt(relW);
-      gestureLabel = 'Energy Blast!';
-    }
-
-    if (g.orbActive && g.orbCharge > 0.15) {
-      gestureLabel = 'Charging Energy Orb';
+      this.triggerShockwaveAt(this.mapLandmark(g.orbReleaseCenter).world, 'orb_blast');
+      gestureLabel = `${cfg.fusionLabel} Blast!`;
     }
 
     const orbWorld = g.orbCenter ? this.mapLandmark(g.orbCenter).world : null;
-    const orbAccent = this.mode === 'red_blue' ? '#a855f7' : cfg.accentHex;
 
-    // 6. Step 3D VFX systems
+    // 6. Mode 7 Arcane Portal & Mode 8 Plasma Beam
+    const bothPresent = this._worldHands[0].present && this._worldHands[1].present;
+    let portalCenter: Vec3 | null = null;
+    let portalScale = 1.0;
+    if (this.mode === 'portal') {
+      if (bothPresent) {
+        const a = this._worldHands[0].worldPalm;
+        const b = this._worldHands[1].worldPalm;
+        portalCenter = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: (a.z + b.z) * 0.5 };
+        const span = Math.hypot(b.x - a.x, b.y - a.y);
+        portalScale = clamp(span * 0.24, 0.65, 1.45);
+      } else if (this._worldHands[0].present) {
+        portalCenter = this._worldHands[0].worldPalm;
+      } else if (this._worldHands[1].present) {
+        portalCenter = this._worldHands[1].worldPalm;
+      }
+    }
+    this.portal.update(
+      this.mode === 'portal' && g.anyHandOpen,
+      portalCenter,
+      portalScale,
+      simDt,
+      this.simElapsed,
+      mic.bass
+    );
+
+    let beamA: Vec3 | null = null;
+    let beamB: Vec3 | null = null;
+    if (this.mode === 'plasma_beam' && g.anyHandOpen) {
+      if (bothPresent && this._worldHands[0].isOpen && this._worldHands[1].isOpen) {
+        beamA = this._worldHands[0].worldPalm;
+        beamB = this._worldHands[1].worldPalm;
+      } else {
+        const activeH = this._worldHands[0].isOpen ? this._worldHands[0] : this._worldHands[1];
+        beamA = activeH.worldPalm;
+        beamB = { x: activeH.worldPalm.x, y: activeH.worldPalm.y + 4.8, z: activeH.worldPalm.z };
+      }
+    }
+    this.plasmaBeam.update(
+      this.mode === 'plasma_beam' && g.anyHandOpen,
+      beamA,
+      beamB,
+      simDt,
+      this.simElapsed,
+      mic.bass
+    );
+
+    // 7. Step all 3D VFX systems using simDt (Time-Freeze dilated!)
     const lightningTint: [number, number, number] =
-      this.mode === 'red_blue' ? [0.75, 0.35, 1.0] : [0.32, 0.84, 1.0];
+      this.mode === 'red_blue' || this.mode === 'shadow_void'
+        ? [0.72, 0.34, 1.0]
+        : [0.32, 0.86, 1.0];
 
-    this.lightning.update(dt, lightningTint);
-    this.shields.update(this.mode === 'golden', this._worldHands, dt, this.elapsed);
-    this.particles.update(this.mode, dt, this.elapsed, this._worldHands, {
-      active: g.orbActive,
+    this.lightning.update(simDt, lightningTint);
+    this.shields.update(this.mode === 'golden', this._worldHands, simDt, this.simElapsed);
+    this.satellites.update(
+      this.satellitesEnabled && this.mode !== 'golden',
+      this._worldHands,
+      simDt,
+      this.simElapsed,
+      mic.bass
+    );
+    this.particles.update(this.mode, simDt, this.simElapsed, this._worldHands, {
+      active: g.orbActive && this.mode !== 'portal' && this.mode !== 'plasma_beam',
       charge: g.orbCharge,
       worldCenter: orbWorld,
-      accentHex: orbAccent,
+      accentHex: cfg.fusionHex,
     });
 
-    // 7. Camera trauma-squared shake & screen flash decay
+    // 8. Camera shake, screen flash, freeze shader uniform
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
     this.screenFlash = Math.max(0, this.screenFlash - dt * 2.4);
     const shake = this.trauma * this.trauma;
-    this.camera.position.x = (Math.random() - 0.5) * shake * 0.65;
-    this.camera.position.y = (Math.random() - 0.5) * shake * 0.65;
-    this.camera.rotation.z = (Math.random() - 0.5) * shake * 0.04;
+    this.camera.position.x = (Math.random() - 0.5) * shake * 0.62;
+    this.camera.position.y = (Math.random() - 0.5) * shake * 0.62;
+    this.camera.rotation.z = (Math.random() - 0.5) * shake * 0.036;
 
-    this.backdropMat.uniforms.uTime.value = this.elapsed;
+    this.backdropMat.uniforms.uTime.value = this.simElapsed;
     this.backdropMat.uniforms.uFlash.value = this.screenFlash;
+    this.backdropMat.uniforms.uTimeFrozen.value = this.freezeBlend;
 
-    // 8. Continuous Procedural Web Audio modulation
-    this.audio.updateContinuous(this.mode, Math.min(1, totalIntensity * 0.65), maxSpeed, g.orbCharge);
+    // 9. Procedural Audio Studio modulation
+    this.audio.updateContinuous(
+      this.mode,
+      Math.min(1, totalIntensity * 0.65 + mic.energy * 0.35),
+      maxSpeed,
+      g.orbCharge,
+      this.timeFrozen
+    );
 
-    // 9. Throttled HUD Telemetry (~10 Hz, never 60 Hz React setState!)
+    // 10. Throttled HUD Telemetry (~10 Hz)
     if (nowMs - this.lastTelemetryAt >= 100) {
       this.lastTelemetryAt = nowMs;
       const handsDetected = (g.hands[0].present ? 1 : 0) + (g.hands[1].present ? 1 : 0);
@@ -1043,6 +1274,9 @@ export class MagicEngine {
         recordingSec: this.recorder.getElapsedSec(),
         effectiveQuality: this.effectiveQuality,
         activeGestureLabel: gestureLabel,
+        combo: this.comboTracker.peek(this.elapsed),
+        micEnergy: mic.energy,
+        fusionActive,
       });
     }
   }
@@ -1069,6 +1303,9 @@ export class MagicEngine {
     this.particles.dispose();
     this.lightning.dispose();
     this.shields.dispose();
+    this.portal.dispose();
+    this.plasmaBeam.dispose();
+    this.satellites.dispose();
     this.skeletonGeo.dispose();
     this.skeletonMat.dispose();
     this.backdropMesh.geometry.dispose();

@@ -31,8 +31,8 @@ export const EntryOverlay: React.FC<EntryOverlayProps> = ({
           Cinematic Hand Magic
         </h1>
         <p className="text-sm leading-relaxed text-slate-300 mb-6">
-          Control 6 elemental 3D effects with your bare hands — curl-noise fire &amp; crystalline ice,
-          inter-hand Tesla arcs, Eldritch rune shields, gravity wells, and procedural sound.
+          Command 10 elemental 3D powers with your hands — Sling-Ring portals, twin-hand plasma
+          beams, bullet-time freeze, elemental fusion, orbital runes, and procedural audio.
         </p>
 
         {cameraError && (
@@ -75,9 +75,9 @@ export const EntryOverlay: React.FC<EntryOverlayProps> = ({
         )}
 
         <div className="mt-5 pt-4 border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-          <span>Keys 1–6: Switch modes</span>
+          <span>Keys 1–9, 0: 10 modes</span>
           <span aria-hidden="true">·</span>
-          <span>3 Fingers: Next mode</span>
+          <span>T: Time Freeze</span>
           <span aria-hidden="true">·</span>
           <span>Pinch: Air draw</span>
         </div>

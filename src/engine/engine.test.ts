@@ -15,7 +15,8 @@ import {
   isThreeFingerSwitchPose,
 } from './gestures';
 import { buildSyntheticHand } from './demoHands';
-import { getNextMode, MODE_ORDER, resolveHandPalette } from './modes';
+import { getNextMode, hslToRgb, MODE_ORDER, resolveHandPalette } from './modes';
+import { SpellComboTracker } from './comboTracker';
 
 test('computeCoverTransform preserves aspect ratio on portrait mobile & ultrawide viewports', () => {
   // 16:9 camera on 9:16 mobile portrait -> crops horizontally, uvScaleY = 1
@@ -50,7 +51,9 @@ test('OneEuroScalar suppresses micro-jitter while tracking fast movement', () =>
   assert.ok(val > 0.75, 'fast motion should catch up quickly');
 });
 
-test('resolveHandPalette fixes Cosmic cyan right hand & surge palette mismatches', () => {
+test('resolveHandPalette supports all 10 modes, Cosmic cyan right hand & Prism dynamic spectrum', () => {
+  assert.equal(MODE_ORDER.length, 10, 'Engine must ship all 10 elemental modes');
+
   const cosmicL = resolveHandPalette('cosmic', 0);
   const cosmicR = resolveHandPalette('cosmic', 1);
   assert.notEqual(cosmicL.hex, cosmicR.hex);
@@ -58,12 +61,55 @@ test('resolveHandPalette fixes Cosmic cyan right hand & surge palette mismatches
 
   // Every mode has distinct non-empty palettes for both hands
   for (const mode of MODE_ORDER) {
-    const l = resolveHandPalette(mode, 0);
-    const r = resolveHandPalette(mode, 1);
+    const l = resolveHandPalette(mode, 0, 1.5);
+    const r = resolveHandPalette(mode, 1, 1.5);
     assert.equal(l.core.length, 3);
     assert.equal(r.core.length, 3);
   }
-  assert.equal(getNextMode('nature'), 'fire_ice');
+
+  // Prism mode dynamically shifts hue over time and separates left/right hands
+  const prismT0 = resolveHandPalette('prism', 0, 0);
+  const prismT2 = resolveHandPalette('prism', 0, 2.0);
+  assert.notDeepEqual(prismT0.mid, prismT2.mid, 'Prism palette must shift over elapsed time');
+
+  const red = hslToRgb(0, 1, 0.5);
+  assert.ok(red[0] > 0.99 && red[1] < 0.01 && red[2] < 0.01);
+
+  assert.equal(getNextMode('nature'), 'portal');
+  assert.equal(getNextMode('prism'), 'fire_ice');
+});
+
+test('SpellComboTracker chains spells, caps multiplier, throttles duplicates, and decays cleanly', () => {
+  const tracker = new SpellComboTracker();
+
+  const first = tracker.register('surge', 1.0);
+  assert.equal(first.state.count, 1);
+  assert.equal(first.leveledUp, false);
+
+  // Same-event duplicate inside 0.25s window must be ignored
+  const dup = tracker.register('surge', 1.1);
+  assert.equal(dup.state.count, 1);
+
+  // Heavy spell (clap) adds +2 and triggers level up
+  const clap = tracker.register('clap', 1.5);
+  assert.equal(clap.state.count, 3);
+  assert.equal(clap.leveledUp, true);
+  assert.ok(clap.state.multiplier > 1.2);
+  assert.equal(clap.state.rankLabel, 'Elemental Combo');
+
+  // Chain up to cap (20) and verify multiplier cap (2.4)
+  for (let i = 0; i < 12; i++) {
+    tracker.register(i % 2 === 0 ? 'supernova' : 'fusion', 2.0 + i * 0.4);
+  }
+  const peak = tracker.peek(6.8);
+  assert.equal(peak.count, 20);
+  assert.equal(peak.multiplier, 2.4);
+  assert.equal(peak.rankLabel, 'Transcendent');
+
+  // After > 5.5s idle, combo decays back to 0
+  const expired = tracker.peek(15.0);
+  assert.equal(expired.count, 0);
+  assert.equal(expired.multiplier, 1);
 });
 
 test('GestureRecognizer: 3-finger switch works even when a second hand is visible & respects cooldown', () => {
