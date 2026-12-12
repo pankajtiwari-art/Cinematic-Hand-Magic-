@@ -1,21 +1,27 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+  <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-    <title>Cinematic Hand Magic | 6 Modes</title>
-    <link rel="stylesheet" href="style.css" />
-</head>
-<body>
-    <div id="ui">
-        <div id="mode-indicator">Fire & Ice</div>
-        <div id="instructions">Press 1-6 or show 3 fingers</div>
-    </div>
-    <video id="input_video"></video>
-    <canvas id="output_canvas"></canvas>
-
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
-    <script src="script.js"></script>
-</body>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Cinematic Hand Magic</title>
+    <meta
+      name="description"
+      content="Real-time 3D WebGL hand-tracking particle and spell engine with 6 elemental modes, procedural audio synthesis, and gesture controls."
+    />
+    <meta property="og:title" content="Cinematic Hand Magic" />
+    <meta
+      property="og:description"
+      content="Real-time 3D WebGL hand-tracking particle and spell engine with 6 elemental modes, procedural audio synthesis, and gesture controls."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Oxanium:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#05060a] text-slate-100 antialiased overflow-hidden select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

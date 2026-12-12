@@ -1,0 +1,7 @@
+{
+  "name": "Cinematic Hand Magic",
+  "description": "Real-time 3D WebGL hand-tracking particle and spell engine with 6 elemental modes, procedural audio synthesis, and gesture controls.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
